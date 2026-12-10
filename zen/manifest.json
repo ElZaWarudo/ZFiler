@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "ZFiler",
   "description": "Completa en Zotero los PDF de artículos con tu sesión del navegador.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "icons": { "48": "icon.svg", "96": "icon.svg" },
   "browser_specific_settings": {
     "gecko": {

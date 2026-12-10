@@ -8,14 +8,10 @@
 </head>
 <body>
 <h1>ZFiler</h1>
-<form id="pairing" hidden>
-    <label for="code">Código de vinculación de Zotero</label>
-    <div class="row">
-        <input id="code" type="password" minlength="48" maxlength="48" required autocomplete="off" spellcheck="false">
-        <button type="submit">Vincular</button>
-    </div>
-    <p class="hint">En Zotero, abre Herramientas → ZFiler — Copiar código para Zen.</p>
-</form>
+<div id="pairing" hidden>
+    <button id="pair" type="button" class="primary">Vincular</button>
+    <p class="hint">Abre Zotero y confirma la solicitud de vinculación.</p>
+</div>
 <div id="controls" hidden>
     <label for="collection">Colección de Zotero</label>
     <div class="row collection">

@@ -2,29 +2,84 @@ const ENDPOINT = "http://127.0.0.1:23119/completar-pdf/v1";
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let status = { running: false, message: "", failures: [] };
 let stopRequested = false;
+let pairingInProgress = false;
 
 class ArticleError extends Error {}
 
-async function api(token, action, params = {}) {
+async function request(path, headers, body, timeout) {
     let response;
     try {
-        response = await fetch(ENDPOINT, {
+        response = await fetch(ENDPOINT + path, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
-                "Authorization": "Bearer " + token,
                 "Zotero-Allowed-Request": "1",
+                ...headers,
             },
-            body: JSON.stringify({ action, ...params }),
-            signal: AbortSignal.timeout(action === "queue" ? 60000 : 25000),
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(timeout),
+            redirect: "error",
         });
-    } catch {
+    } catch (error) {
+        if (error.name === "TimeoutError" && path === "/pair") {
+            throw new Error("La solicitud de vinculación caducó. Pulsa Vincular de nuevo.");
+        }
         throw new Error("Zen no pudo conectar con Zotero. Comprueba que Zotero esté abierto.");
     }
+    if (response.status === 404 && path === "/pair") {
+        throw new Error("Instala o actualiza ZFiler en Zotero para vincular sin código.");
+    }
     if (response.status === 404) throw new Error("Instala o activa el complemento ZFiler en Zotero.");
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error);
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+        const error = new Error(data?.error || "Zotero no pudo atender la solicitud.");
+        error.status = response.status;
+        throw error;
+    }
     return data;
+}
+
+function api(token, action, params = {}) {
+    return request("", { "Authorization": "Bearer " + token }, { action, ...params },
+        action === "queue" ? 60000 : 25000);
+}
+
+async function pair() {
+    if (pairingInProgress || status.running) return;
+    pairingInProgress = true;
+    update("Confirma el vínculo en Zotero.", false);
+    try {
+        let { pendingPairingToken } = await browser.storage.local.get("pendingPairingToken");
+        const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+        if (!pendingPairingToken) {
+            pendingPairingToken = hex(crypto.getRandomValues(new Uint8Array(24)));
+            // Reuse the same key if Zotero approves but the response is interrupted.
+            await browser.storage.local.set({ pendingPairingToken });
+        }
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pendingPairingToken));
+        const { version } = await request("/pair", {}, { fingerprint: hex(new Uint8Array(digest)) }, 125000);
+        if (version !== 2) throw new Error("Actualiza también el complemento ZFiler en Zotero.");
+        await browser.storage.local.set({ token: pendingPairingToken });
+        await browser.storage.local.remove("pendingPairingToken");
+        update("Zen vinculado con Zotero.", false);
+    } catch (error) {
+        update(error.message, false);
+    } finally {
+        pairingInProgress = false;
+    }
+}
+
+async function getCollections(token) {
+    try {
+        const { version } = await api(token, "ping");
+        if (version !== 2) throw new Error("Actualiza también el complemento ZFiler en Zotero.");
+        return await api(token, "collections");
+    } catch (error) {
+        if (error.status === 401 && (await browser.storage.local.get("token")).token === token) {
+            await browser.storage.local.remove("token");
+        }
+        throw error;
+    }
 }
 
 function update(message, running, failures = []) {
@@ -242,23 +297,11 @@ async function run(token, origin, test, collection) {
 
 browser.runtime.onMessage.addListener((message, sender) => {
     if (sender.id !== browser.runtime.id) return;
-    if (message.type === "status") return Promise.resolve(status);
+    if (message.type === "status") return Promise.resolve({ ...status, pairingInProgress });
     if (message.type === "stop") stopRequested = true;
-    if (message.type === "pair" && !status.running) {
-        return api(message.token, "ping").then(async ({ version }) => {
-            if (version !== 2) throw new Error("Actualiza también el complemento ZFiler en Zotero.");
-            await browser.storage.local.set({ token: message.token });
-            update("Zen vinculado con Zotero.", false);
-            return status;
-        });
-    }
-    if (message.type === "collections") {
-        return api(message.token, "ping").then(({ version }) => {
-            if (version !== 2) throw new Error("Actualiza también el complemento ZFiler en Zotero.");
-            return api(message.token, "collections");
-        });
-    }
-    if (message.type === "start" && !status.running && Number.isInteger(message.tab?.windowId)
+    if (message.type === "pair") return pair();
+    if (message.type === "collections") return getCollections(message.token);
+    if (message.type === "start" && !status.running && !pairingInProgress && Number.isInteger(message.tab?.windowId)
         && message.collection) {
         stopRequested = false;
         update("Consultando la colección en Zotero…", true);

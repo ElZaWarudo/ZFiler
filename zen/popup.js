@@ -1,6 +1,6 @@
 const pairing = document.querySelector("#pairing");
 const controls = document.querySelector("#controls");
-const code = document.querySelector("#code");
+const pair = document.querySelector("#pair");
 const summary = document.querySelector("#status");
 const failures = document.querySelector("#failures");
 const start = document.querySelector("#start");
@@ -19,6 +19,7 @@ async function refresh() {
     const state = await browser.runtime.sendMessage({ type: "status" });
     pairing.hidden = Boolean(token);
     controls.hidden = !token;
+    pair.disabled = state.pairingInProgress;
     start.disabled = test.disabled = state.running || loading || !collection.value;
     collection.disabled = reload.disabled = forget.disabled = state.running || loading;
     stop.hidden = !state.running;
@@ -74,24 +75,16 @@ collection.onchange = async () => {
 };
 reload.onclick = loadCollections;
 
-pairing.addEventListener("submit", async event => {
-    event.preventDefault();
-    const value = code.value.trim();
-    if (!/^[a-f0-9]{48}$/.test(value)) {
-        errorMessage = "El código debe tener 48 caracteres.";
-    } else {
-        errorMessage = "";
-        try {
-            await browser.runtime.sendMessage({ type: "pair", token: value });
-            token = value;
-            code.value = "";
-            await loadCollections();
-        } catch (error) {
-            errorMessage = error.message;
-        }
+pair.onclick = async () => {
+    errorMessage = "";
+    pair.disabled = true;
+    try {
+        await browser.runtime.sendMessage({ type: "pair" });
+    } catch (error) {
+        errorMessage = error.message;
     }
     await refresh();
-});
+};
 
 async function launch(one) {
     errorMessage = "";
@@ -117,19 +110,26 @@ stop.onclick = async () => {
     await refresh();
 };
 forget.onclick = async () => {
-    await browser.storage.local.remove(["token", "collectionId"]);
+    await browser.storage.local.remove(["token", "collectionId", "pendingPairingToken"]);
     collection.value = "";
     token = undefined;
     errorMessage = "";
     await refresh();
-    code.focus();
+    pair.focus();
 };
+
+browser.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes.token) return;
+    token = changes.token.newValue;
+    if (token) void loadCollections();
+    else void refresh();
+});
 
 async function init() {
     ({ token } = await browser.storage.local.get("token"));
     await refresh();
     if (token) await loadCollections();
-    else code.focus();
+    else pair.focus();
     setInterval(refresh, 550);
 }
 void init();

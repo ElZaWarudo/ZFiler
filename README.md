@@ -1,45 +1,65 @@
-# ZFiler
+<div align="center">
+  <img src="assets/zfiler-logo.svg" alt="ZFiler logo, a puffin carrying a page" width="360">
 
-![ZFiler logo, a puffin carrying a page](assets/zfiler-logo.svg)
+  <h1>ZFiler</h1>
 
-ZFiler fills in missing article PDFs in a Zotero collection you choose. It opens each article and downloads the PDF through the browser profile and container you already use for institutional access. Zotero attaches the file to the existing reference.
+  <p><strong>Attach missing article PDFs to your existing Zotero references.</strong></p>
+  <p>Use your institution’s access in Zen or Firefox and choose which Zotero collection to complete.</p>
+
+  <p>
+    <a href="https://github.com/ElZaWarudo/ZFiler/releases"><img src="https://img.shields.io/github/v/release/ElZaWarudo/ZFiler" alt="Latest release"></a>
+    <a href="#requirements"><img src="https://img.shields.io/badge/browser-Zen%20%2F%20Firefox-5037C1" alt="Zen and Firefox"></a>
+    <a href="#requirements"><img src="https://img.shields.io/badge/Zotero-10-CC2936" alt="Zotero 10"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2A7C46" alt="MIT license"></a>
+  </p>
+
+  <p><a href="https://github.com/ElZaWarudo/ZFiler/releases">Downloads</a></p>
+  <p><a href="#install">Install</a> · <a href="#complete-a-collection">Complete a collection</a> · <a href="#compatibility">Compatibility</a> · <a href="#build-from-source">Build from source</a></p>
+</div>
 
 ## Requirements
 
-- Zen Browser or desktop Firefox with access to the publisher through your institution.
+- Zen or desktop Firefox with access to the publisher through your institution.
 - Zotero 10 desktop and a collection where you can add attachments.
 - Existing Zotero references with a DOI or an HTTPS article URL.
 
 ## Install
 
-1. Download `zfiler-zen.zip` and `zfiler-zotero.xpi` from the [latest release](https://github.com/ElZaWarudo/ZFiler/releases/latest). If you are upgrading, update both add-ons.
-2. In Zotero, open **Tools → Plugins** and drop the XPI into the Plugins window.
-3. In the browser, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select the ZIP. Reload the extension after restarting the browser.
-4. In Zotero, choose **Tools → ZFiler — Copiar código para Zen**. From a tab in the browser container that has your institutional session, open ZFiler, paste the code, and choose **Vincular**.
+1. Install the Zotero XPI from **Tools → Plugins** in Zotero.
+2. Install the signed browser XPI in Zen or Firefox. For development, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `zen/manifest.json` or the browser ZIP.
+3. Open ZFiler in the browser and click **Vincular**. Approve the request in Zotero. ZFiler remembers the link the next time you open it.
 
-## Run a batch
+Pairing without a code requires **0.2.2 or newer in both apps**. Existing links keep working after the upgrade. In Zotero, **Tools → ZFiler — Revocar vínculo con Zen** removes the authorization.
 
-1. Choose a Zotero collection in ZFiler. The first run requires a selection. ZFiler remembers your choice for later batches.
-2. Choose **Probar uno** and allow access to HTTPS pages when prompted. ZFiler uses this permission to find PDF links on the publisher tabs it opens for the batch.
-3. Check that the PDF is attached in Zotero, then choose **Completar PDF**. ZFiler reports blocked or unrecognized downloads and continues with the remaining references.
-4. If your institutional session expires, sign in again in the same container and rerun the batch. Zotero checks whether the reference already has a local PDF before attaching another file.
+## Complete a collection
 
-ZFiler leaves existing duplicate references in place and does not create new ones. If several references in the selected collection share a DOI and none has a local PDF, the oldest reference receives the attachment.
+1. Open ZFiler from the browser profile and container where you have institutional access.
+2. Choose a Zotero collection. ZFiler remembers the selection for the next run.
+3. Click **Probar uno** and allow access to HTTPS publisher tabs when prompted. Check that the PDF appears on the existing reference.
+4. Click **Completar PDF** for the rest of the collection. ZFiler reports blocked or unrecognized downloads and continues with the remaining references.
 
-## Publisher and browser compatibility
+ZFiler skips references that already have a local PDF and attaches files to existing references. If several references in the selected collection share a DOI and none has a local PDF, the oldest reference receives the attachment.
 
-ZFiler looks for PDF metadata, PDF links and embedded viewers on article pages. It also retains the IEEE Xplore download route as a fallback. Some publishers require a separate sign-in step or a custom download flow. Those articles remain pending.
+## Compatibility
 
-The extension uses Firefox WebExtension APIs. Other Firefox-based desktop browsers may work if they support the same APIs, container behavior, and extension installation rules.
+ZFiler looks for PDF metadata, links and embedded viewers on article pages, with a fallback for IEEE Xplore. Some publishers require a separate sign-in step or a custom download flow. Those articles remain pending. If your institutional session expires, sign in again in the same container and rerun the batch.
 
-## Source and packaging
+Other Firefox-based desktop browsers may work if they support the WebExtension APIs, browser containers and extension installation rules that ZFiler uses.
 
-- [`zen/`](zen/) contains the browser extension. You can load `zen/manifest.json` directly during development.
-- [`zotero/`](zotero/) contains the Zotero plugin and manages the local pairing code. Zen performs the downloads. Zotero validates the reference and the downloaded file before saving the attachment.
+## Build from source
 
-From the repository root, build both release archives with Python 3:
+- [`zen/`](zen/) contains the browser extension, which locates and downloads PDFs in your browser session.
+- [`zotero/`](zotero/) contains the Zotero plugin, which authorizes the browser connection and attaches PDFs to existing references.
+
+Run from the repository root with Python 3:
 
 ```sh
-python3 -m zipfile -c zfiler-zen.zip zen/*
-python3 -m zipfile -c zfiler-zotero.xpi zotero/*
+python3 -m zipfile -c zfiler-zen.zip zen/* LICENSE
+python3 -m zipfile -c zfiler-zotero.xpi zotero/* LICENSE
 ```
+
+The browser ZIP can be loaded temporarily for development. Permanent installation requires signing through Mozilla.
+
+## License
+
+[MIT](LICENSE)

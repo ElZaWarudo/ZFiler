@@ -1,30 +1,33 @@
 const ROUTE = "/completar-pdf/v1";
+const PAIR_ROUTE = ROUTE + "/pair";
 const ID = "completar-pdf@local.invalid";
 const PREF = "completarPDF.pairingToken";
 const STAGING = "completar-pdf-zotero";
+const MENU_FTL = "completar-pdf.ftl";
+const PAIRING_TIMEOUT = 120000;
 const DOI_PATTERN = /^10\.\d{4,9}\/[^\s]{1,250}$/;
 const FILE_PATTERN = /^article-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.pdf$/;
 let menu;
 let writing = false;
+let pairing = false;
 
 function token() {
     return Zotero.Prefs.get(PREF);
 }
 
-function showPairing() {
-    let code = token();
-    if (!code) {
-        const bytes = crypto.getRandomValues(new Uint8Array(24));
-        code = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-        Zotero.Prefs.set(PREF, code);
-    }
+async function acceptsToken(authorization) {
+    const stored = token();
+    const secret = /^Bearer ([a-f0-9]{48})$/.exec(authorization)?.[1];
+    if (!stored || !secret) return false;
+    if (!stored.startsWith("sha256:")) return secret === stored;
 
-    Zotero.Utilities.Internal.copyTextToClipboard(code);
-    Zotero.alert(Zotero.getMainWindow(), "ZFiler", "Código copiado. Pégalo en el complemento de Zen.");
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
+    const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    return token() === "sha256:" + hex;
 }
 
 function revokePairing() {
-    if (!Services.prompt.confirm(Zotero.getMainWindow(), "ZFiler", "¿Revocar el acceso del complemento de Zen?")) return;
+    if (!Services.prompt.confirm(Zotero.getMainWindow(), "ZFiler", "¿Revocar el vínculo de ZFiler con Zen?")) return;
     Zotero.Prefs.clear(PREF);
 }
 
@@ -156,14 +159,51 @@ async function attachPDF(folder, { doi, url, key, file }) {
 
 const response = (code, payload) => [code, "application/json", JSON.stringify(payload)];
 
+class PairingEndpoint {
+    supportedMethods = ["POST"];
+    supportedDataTypes = ["application/json"];
+
+    init({ headers, data }) {
+        if (headers["zotero-allowed-request"] !== "1" ||
+            (headers.origin && !/^moz-extension:\/\/[a-f0-9-]+$/i.test(headers.origin))) {
+            return response(403, { error: "Solicitud de vinculación no autorizada." });
+        }
+        if (typeof data?.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(data.fingerprint)) {
+            return response(400, { error: "Solicitud de vinculación inválida." });
+        }
+
+        const fingerprint = "sha256:" + data.fingerprint;
+        if (token() === fingerprint) return response(200, { version: 2 });
+        if (pairing || writing) return response(409, { error: "ZFiler está ocupado. Intenta vincular de nuevo al terminar." });
+
+        const window = Zotero.getMainWindow();
+        if (!window) return response(503, { error: "Abre la ventana principal de Zotero e inténtalo de nuevo." });
+        pairing = true;
+        const expires = Date.now() + PAIRING_TIMEOUT;
+        try {
+            window.focus();
+            const replacing = token() ? "\n\nEsta autorización reemplazará el vínculo anterior." : "";
+            const approved = Services.prompt.confirm(window, "Vincular ZFiler con Zen",
+                "¿Pulsaste Vincular en ZFiler en Zen? Si es así, autoriza el acceso a tus colecciones y el guardado de PDF." +
+                replacing);
+            if (!approved) return response(403, { error: "Vinculación cancelada en Zotero." });
+            if (Date.now() >= expires) return response(400, { error: "La solicitud caducó. Pulsa Vincular de nuevo." });
+            if (writing) return response(409, { error: "ZFiler está guardando un PDF. Intenta vincular de nuevo al terminar." });
+            Zotero.Prefs.set(PREF, fingerprint);
+            return response(200, { version: 2 });
+        } finally {
+            pairing = false;
+        }
+    }
+}
+
 class PDFEndpoint {
     supportedMethods = ["POST"];
     supportedDataTypes = ["application/json"];
 
     async init({ headers, data }) {
-        const code = token();
-        if (!code || headers.authorization !== "Bearer " + code) {
-            return response(401, { error: "Vincula Zen con el código que copia Zotero." });
+        if (!await acceptsToken(headers.authorization)) {
+            return response(401, { error: "Abre ZFiler en Zen y pulsa Vincular." });
         }
 
         try {
@@ -193,22 +233,31 @@ class PDFEndpoint {
 
 async function startup() {
     await Zotero.initializationPromise;
-    Zotero.ftl.addResourceIds(["completar-pdf.ftl"]);
+    for (const window of Zotero.getMainWindows()) {
+        onMainWindowLoad({ window });
+    }
     menu = Zotero.MenuManager.registerMenu({
         pluginID: ID,
         menuID: "completar-pdf",
         target: "main/menubar/tools",
         menus: [
-            { menuType: "menuitem", l10nID: "completar-pdf-pair", onCommand: showPairing },
             { menuType: "menuitem", l10nID: "completar-pdf-revoke", onCommand: revokePairing },
         ],
     });
     Zotero.Server.Endpoints[ROUTE] = PDFEndpoint;
+    Zotero.Server.Endpoints[PAIR_ROUTE] = PairingEndpoint;
+}
+
+function onMainWindowLoad({ window }) {
+    window.MozXULElement.insertFTLIfNeeded(MENU_FTL);
 }
 
 function shutdown(_data, reason) {
     if (reason === APP_SHUTDOWN) return;
     if (Zotero.Server.Endpoints[ROUTE] === PDFEndpoint) delete Zotero.Server.Endpoints[ROUTE];
+    if (Zotero.Server.Endpoints[PAIR_ROUTE] === PairingEndpoint) delete Zotero.Server.Endpoints[PAIR_ROUTE];
     if (menu) Zotero.MenuManager.unregisterMenu(menu);
-    Zotero.ftl.removeResourceIds(["completar-pdf.ftl"]);
+    for (const window of Zotero.getMainWindows()) {
+        window.document.querySelector(`link[rel="localization"][href="${MENU_FTL}"]`)?.remove();
+    }
 }
