@@ -1,4 +1,4 @@
-# Completar PDF
+# ZFiler
 
 Fill in missing IEEE Xplore PDFs in your Zotero `phd` collection. The Zen extension downloads papers through the browser profile and container you already use for institutional access. The Zotero plugin attaches each file to the existing reference by DOI and Zotero item key.
 
@@ -10,10 +10,10 @@ Fill in missing IEEE Xplore PDFs in your Zotero `phd` collection. The Zen extens
 
 ## Install
 
-1. Download both files from the [latest release](https://github.com/ElZaWarudo/completar-pdf/releases/latest).
-2. In Zotero, open **Tools → Plugins** and drop `completar-pdf-zotero.xpi` into the Plugins window.
-3. In Zen, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `completar-pdf-zen.zip`. Reload the extension after restarting Zen. This release uses an unsigned development build.
-4. In Zotero, choose **Tools → Completar PDF — Copiar código para Zen**. From a tab in the Zen container that has your institutional session, open the extension, paste the code, and choose **Vincular**.
+1. Download both files from the [latest release](https://github.com/ElZaWarudo/ZFiler/releases/latest).
+2. In Zotero, open **Tools → Plugins** and drop `zfiler-zotero.xpi` into the Plugins window.
+3. In Zen, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `zfiler-zen.zip`. Reload the extension after restarting Zen. This release uses an unsigned development build.
+4. In Zotero, choose **Tools → ZFiler — Copiar código para Zen**. From a tab in the Zen container that has your institutional session, open the extension, paste the code, and choose **Vincular**.
 
 ## Run a batch
 
@@ -35,6 +35,6 @@ The Zen extension requests the pending DOIs over Zotero's local HTTP server on `
 From the repository root, build both release archives with Python 3:
 
 ```sh
-python3 -m zipfile -c completar-pdf-zen.zip zen/*
-python3 -m zipfile -c completar-pdf-zotero.xpi zotero/*
+python3 -m zipfile -c zfiler-zen.zip zen/*
+python3 -m zipfile -c zfiler-zotero.xpi zotero/*
 ```

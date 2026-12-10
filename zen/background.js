@@ -21,7 +21,7 @@ async function api(token, action, params = {}) {
     } catch {
         throw new Error("Zen no pudo conectar con Zotero. Comprueba que Zotero esté abierto.");
     }
-    if (response.status === 404) throw new Error("Instala o activa el complemento Completar PDF en Zotero.");
+    if (response.status === 404) throw new Error("Instala o activa el complemento ZFiler en Zotero.");
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
     return data;

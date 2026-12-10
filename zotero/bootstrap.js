@@ -20,11 +20,11 @@ function showPairing() {
     }
 
     Zotero.Utilities.Internal.copyTextToClipboard(code);
-    Zotero.alert(Zotero.getMainWindow(), "Completar PDF", "Código copiado. Pégalo en el complemento de Zen.");
+    Zotero.alert(Zotero.getMainWindow(), "ZFiler", "Código copiado. Pégalo en el complemento de Zen.");
 }
 
 function revokePairing() {
-    if (!Services.prompt.confirm(Zotero.getMainWindow(), "Completar PDF", "¿Revocar el acceso del complemento de Zen?")) return;
+    if (!Services.prompt.confirm(Zotero.getMainWindow(), "ZFiler", "¿Revocar el acceso del complemento de Zen?")) return;
     Zotero.Prefs.clear(PREF);
 }
 

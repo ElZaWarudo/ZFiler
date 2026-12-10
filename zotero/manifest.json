@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "Completar PDF desde Zen",
+  "name": "ZFiler for Zotero",
   "description": "Adjunta PDF descargados en Zen a las referencias de phd.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "applications": {
     "zotero": {
       "id": "completar-pdf@local.invalid",
