@@ -1,5 +1,7 @@
 # ZFiler
 
+![ZFiler logo, a puffin carrying a page](assets/zfiler-logo.svg)
+
 ZFiler fills in missing article PDFs in a Zotero collection you choose. It opens each article and downloads the PDF through the browser profile and container you already use for institutional access. Zotero attaches the file to the existing reference.
 
 ## Requirements
