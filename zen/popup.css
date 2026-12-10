@@ -8,11 +8,12 @@
 body { width: 335px; margin: 0; padding: 16px; }
 [hidden] { display: none !important; }
 h1 { margin: 0 0 14px; font-size: 19px; font-weight: 650; }
-h1 span { color: GrayText; margin-inline-start: .4em; font-weight: 450; }
 label { display: block; margin-bottom: 5px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 input { flex: 1; min-width: 90px; }
-button, input {
+select { flex: 1; min-width: 90px; max-width: 244px; }
+.collection { margin-bottom: 12px; }
+button, input, select {
     min-height: 34px;
     padding: 4px 9px;
     border: 1px solid GrayText;

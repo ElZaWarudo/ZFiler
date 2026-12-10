@@ -7,7 +7,7 @@
 <script src="popup.js" defer></script>
 </head>
 <body>
-<h1>ZFiler <span>phd</span></h1>
+<h1>ZFiler</h1>
 <form id="pairing" hidden>
     <label for="code">Código de vinculación de Zotero</label>
     <div class="row">
@@ -17,6 +17,11 @@
     <p class="hint">En Zotero, abre Herramientas → ZFiler — Copiar código para Zen.</p>
 </form>
 <div id="controls" hidden>
+    <label for="collection">Colección de Zotero</label>
+    <div class="row collection">
+        <select id="collection"><option value="">Elige una colección</option></select>
+        <button id="reload" type="button">Actualizar</button>
+    </div>
     <div class="row">
         <button id="start" type="button" class="primary">Completar PDF</button>
         <button id="test" type="button">Probar uno</button>
