@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Completar PDF en phd</title>
+<link rel="stylesheet" href="popup.css">
+<script src="popup.js" defer></script>
+</head>
+<body>
+<h1>Completar PDF <span>phd</span></h1>
+<form id="pairing" hidden>
+    <label for="code">Código de vinculación de Zotero</label>
+    <div class="row">
+        <input id="code" type="password" minlength="48" maxlength="48" required autocomplete="off" spellcheck="false">
+        <button type="submit">Vincular</button>
+    </div>
+    <p class="hint">En Zotero, abre Herramientas → Completar PDF — Copiar código para Zen.</p>
+</form>
+<div id="controls" hidden>
+    <div class="row">
+        <button id="start" type="button" class="primary">Completar PDF</button>
+        <button id="test" type="button">Probar uno</button>
+        <button id="stop" type="button" hidden>Detener</button>
+    </div>
+    <button id="forget" type="button" class="link">Cambiar vínculo con Zotero</button>
+</div>
+<p id="status" role="status" aria-live="polite"></p>
+<ul id="failures" aria-label="Artículos pendientes" hidden></ul>
+</body>
+</html>

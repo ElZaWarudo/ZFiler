@@ -1,0 +1,15 @@
+{
+  "manifest_version": 2,
+  "name": "Completar PDF en phd",
+  "description": "Completa en Zotero los PDFs de IEEE Xplore usando tu sesión de Zen.",
+  "version": "0.1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "completar-pdf-zen@local.invalid",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "permissions": ["tabs", "cookies", "downloads", "storage", "http://127.0.0.1/*"],
+  "background": { "scripts": ["background.js"], "persistent": true },
+  "browser_action": { "default_title": "Completar PDF en phd", "default_popup": "popup.html" }
+}
