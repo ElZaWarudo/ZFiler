@@ -7,7 +7,10 @@
 <script src="popup.js" defer></script>
 </head>
 <body>
-<h1>ZFiler</h1>
+<header>
+    <h1><img src="icon.svg" width="32" height="32" alt=""> ZFiler</h1>
+    <button id="open-panel" class="link" type="button" hidden>Abrir en pestaña</button>
+</header>
 <div id="pairing" hidden>
     <button id="pair" type="button" class="primary">Vincular</button>
     <p class="hint">Abre Zotero y confirma la solicitud de vinculación.</p>
@@ -24,7 +27,7 @@
         <button id="stop" type="button" hidden>Detener</button>
     </div>
     <div id="assistance" hidden>
-        <p class="hint">Resuelve la verificación o el acceso en la pestaña del artículo. Cuando puedas ver el artículo o su PDF, vuelve a ZFiler y pulsa Continuar.</p>
+        <p class="hint">Resuelve el acceso en la pestaña del artículo y pulsa Continuar. Si ya guardaste el PDF en Descargas, ábrelo en Zen y pulsa Continuar desde el visor.</p>
         <div class="row">
             <button id="resume" type="button" class="primary">Continuar</button>
             <button id="show-article" type="button">Ir al artículo</button>

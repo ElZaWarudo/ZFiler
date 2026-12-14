@@ -14,6 +14,9 @@ const excludePublisher = document.querySelector("#exclude-publisher");
 const useDownload = document.querySelector("#use-download");
 const exceptions = document.querySelector("#exceptions");
 const exceptionList = document.querySelector("#exception-list");
+const openPanel = document.querySelector("#open-panel");
+let lastRender;
+let downloadId;
 let lastStatus = "";
 let token;
 let errorMessage = "";
@@ -40,6 +43,11 @@ function renderExceptions(hosts, busy) {
 
 async function refresh() {
     const state = await browser.runtime.sendMessage({ type: "status" });
+    const renderKey = JSON.stringify([state, Boolean(token), errorMessage, launching, loading, collection.value]);
+    if (renderKey === lastRender) return;
+    lastRender = renderKey;
+    document.title = state.awaitingInteraction ? "ZFiler · En espera" : state.running ? "ZFiler · En curso" : "ZFiler";
+    downloadId = state.downloadId;
     pairing.hidden = Boolean(token);
     controls.hidden = !token;
     pair.disabled = state.pairingInProgress;
@@ -54,7 +62,16 @@ async function refresh() {
     useDownload.textContent = state.viewerDownloadLabel ? "Adjuntar " + state.viewerDownloadLabel : "";
     renderExceptions(state.publisherExceptions, busy);
 
-    const message = errorMessage || state.message;
+    const hint = document.querySelector("#assistance .hint");
+    hint.classList.toggle("manual", state.manualDownload);
+    document.querySelector("#show-article").textContent = state.waitingForViewerDownload ? "Ir al PDF" : "Ir al artículo";
+    document.querySelector("#resume").textContent = state.manualDownload ? "Comprobar descarga" : "Continuar";
+    if (state.viewerDownloadLabel) hint.textContent = "Comprueba el archivo antes de adjuntarlo a la referencia en espera.";
+    else if (state.waitingForViewerDownload) hint.textContent = "Pulsa Descargar en el visor de Zen. Guarda el PDF en Descargas y ZFiler lo comprobará automáticamente.";
+    else if (state.manualDownload) hint.textContent = "Guarda el PDF en Descargas y pulsa Comprobar descarga. Si se muestra un nombre, confirma que sea el artículo correcto.";
+    else hint.textContent = "Resuelve el acceso y pulsa Continuar. Si ya guardaste el PDF en Descargas, ábrelo en Zen y pulsa Continuar desde el visor.";
+    const message = errorMessage || (state.confirmLocalPDF
+        ? "Confirma que el PDF abierto corresponde al artículo en espera. " + state.message : state.message);
     if (summary.textContent !== message) summary.textContent = message;
     const failureKey = JSON.stringify(state.failures);
     if (lastStatus === failureKey) return;
@@ -124,7 +141,7 @@ async function launch(one) {
     try {
         const [tab] = await browser.tabs.query({ currentWindow: true, active: true });
         await browser.runtime.sendMessage({
-            type: "start", tab, token, test: one, collection: collection.value,
+            type: "start", tab, token, test: one, collection: collection.value, openPanel: true,
         });
     } catch (error) {
         errorMessage = error.message;
@@ -151,12 +168,18 @@ async function sendAction(type, params = {}) {
     await refresh();
 }
 
+async function sendDownloadAction(type) {
+    const selected = downloadId;
+    const [active] = await browser.tabs.query({ currentWindow: true, active: true });
+    await sendAction(type, { activeTabId: active?.id, downloadId: selected });
+}
+
+document.querySelector("#resume").onclick = () => sendDownloadAction("assistance-continue");
+useDownload.onclick = () => sendDownloadAction("assistance-use-download");
 for (const [id, type] of [
-    ["#resume", "assistance-continue"],
     ["#show-article", "assistance-focus"],
     ["#skip", "assistance-skip"],
     ["#exclude-publisher", "assistance-exclude"],
-    ["#use-download", "assistance-use-download"],
 ]) {
     document.querySelector(id).onclick = () => sendAction(type);
 }
@@ -170,13 +193,23 @@ forget.onclick = async () => {
 };
 
 browser.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !changes.token) return;
+    if (area !== "local") return;
+    if (changes.collectionId) collection.value = changes.collectionId.newValue || "";
+    if (!changes.token) return;
     token = changes.token.newValue;
     if (token) void loadCollections();
     else void refresh();
 });
 
+openPanel.onclick = async () => {
+    const [tab] = await browser.tabs.query({ currentWindow: true, active: true });
+    await sendAction("open-panel", { tab });
+};
+
 async function init() {
+    const panel = await browser.tabs.getCurrent();
+    document.body.classList.toggle("panel", Boolean(panel));
+    openPanel.hidden = Boolean(panel);
     ({ token } = await browser.storage.local.get("token"));
     await refresh();
     if (token) await loadCollections();

@@ -38,11 +38,21 @@ Pairing without a code requires **0.2.2 or newer in both apps**. Existing links 
 3. Click **Probar uno** and allow access to HTTPS publisher tabs when prompted. Check that the PDF appears on the existing reference.
 4. Click **Completar PDF** for the rest of the collection.
 
+Starting a batch opens a **ZFiler** tab in the background. It stays open when you switch tabs or finish the batch. **Abrir en pestaña** brings it back. ZFiler reuses a matching article tab in the same window and browser container without navigating it away or closing it.
+
 If ZFiler pauses, use the notification or the **!** badge to return to the article tab. Finish signing in or complete the publisher's verification in Zen. ZFiler resumes when it can identify the article and its PDF. Use **Continuar** to check again.
 
 If a publisher's download button opens a viewer or a new tab, follow it from the article tab ZFiler opened. You can download the PDF yourself and save it in the system Downloads folder. ZFiler follows PDF links and redirects associated with the current article and checks for a matching download. If it finds a possible match without a verified link, it shows the filename for you to confirm. Reusing downloads requires the Zotero plugin version 0.2.3 or later.
 
-Choose **Omitir artículo** to move on, or **Excluir** to leave articles from the displayed domain pending in future batches. To restore a domain, remove it from **Excepciones de editoriales**.
+When the built-in PDF viewer opens, ZFiler shows a **PDF** badge and asks you to use the viewer's download button. Click the notification or **Ir al PDF** to return to the viewer. If a link sends you back to the same article, ZFiler stops retrying and waits for a manual download. **Comprobar descarga** checks the saved file without reopening the publisher page.
+
+If the publisher changed the download URL, click **Comprobar descarga** to see the latest eligible PDF saved since this article started. Check the filename before choosing **Adjuntar**. ZFiler requires your confirmation for an unverified download.
+
+If ZFiler cannot find a recently saved PDF, open the file in Zen or Firefox. While viewing that PDF, open ZFiler, click **Comprobar descarga** or **Continuar**, and confirm **Adjuntar** if it is the paper currently paused. Save the file directly in the system Downloads folder and use it within 24 hours.
+
+Choose **Omitir artículo** to move on, or **Excluir** to leave articles from the displayed domain pending in future batches. To restore a domain, remove it from **Excepciones de editoriales**. **Probar uno** skips excluded articles.
+
+ZFiler checks the exact domain stored in Zotero first. When exclusions are enabled and a DOI needs resolving, ZFiler asks doi.org for its destination without sending browser cookies or opening the article. If the lookup fails, the reference stays pending. A publisher may still redirect to another domain after opening.
 
 ZFiler skips references that already have a local PDF and attaches files to existing references. If several references in the selected collection share a DOI and none has a local PDF, the oldest reference receives the attachment.
 
@@ -63,6 +73,8 @@ Run from the repository root with Python 3:
 python3 -m zipfile -c zfiler-zen.zip zen/* LICENSE
 python3 -m zipfile -c zfiler-zotero.xpi zotero/* LICENSE
 ```
+
+Run `node tests/batch.cjs` with Node.js 20 or later to exercise the batch workflow using simulated browser and Zotero APIs.
 
 The browser ZIP can be loaded temporarily for development. Permanent installation requires signing through Mozilla.
 

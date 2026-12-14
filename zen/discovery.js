@@ -30,6 +30,8 @@ function wileyPublication(value) {
     const trailing = /^\/doi\/(10\.\d{4,9}\/.+?)\/(epdf|pdf|pdfdirect)\/?$/.exec(path);
     const [, format, doi] = leading || (trailing && [null, trailing[2], trailing[1]]) || [];
     if (doi) return { doi, format };
+    const article = /^\/doi\/(10\.\d{4,9}\/.+?)\/?$/.exec(path);
+    if (article) return { doi: article[1], format: "article" };
 }
 
 function ieeePDF(pageURL) {
@@ -44,7 +46,8 @@ function ieeePDF(pageURL) {
 
 // This function runs inside the active publisher document. Keep it self-contained.
 function inspectPublisherPage() {
-    const challenge = document.querySelector("#challenge-form, #cf-challenge-running");
+    const challenge = document.querySelector("#challenge-form, #cf-challenge-running, #challenge-running, #challenge-stage") ||
+        /^(just a moment|un momento|checking your browser)[. …]*$/i.test(document.title?.trim());
     const login = [...document.querySelectorAll('input[type="password"]')]
         .some(input => input.getClientRects().length && input.form && input.form.getClientRects().length);
     const values = (selector, attribute) => Array.from(
