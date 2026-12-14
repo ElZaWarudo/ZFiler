@@ -25,8 +25,8 @@
 
 ## Install
 
-1. Install the Zotero XPI from **Tools → Plugins** in Zotero.
-2. Install the signed browser XPI in Zen or Firefox. For development, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `zen/manifest.json` or the browser ZIP.
+1. Download the Zotero XPI from [GitHub Releases](https://github.com/ElZaWarudo/ZFiler/releases/latest) and install it from **Tools → Plugins** in Zotero.
+2. For permanent installation in Zen or Firefox, use the signed browser XPI when it is available. To try the browser ZIP from the release, open `about:debugging#/runtime/this-firefox` and choose **Load Temporary Add-on**.
 3. Open ZFiler in the browser and click **Vincular**. Approve the request in Zotero. ZFiler remembers the link the next time you open it.
 
 Pairing without a code requires **0.2.2 or newer in both apps**. Existing links keep working after the upgrade. In Zotero, **Tools → ZFiler — Revocar vínculo con Zen** removes the authorization.
@@ -36,13 +36,19 @@ Pairing without a code requires **0.2.2 or newer in both apps**. Existing links 
 1. Open ZFiler from the browser profile and container where you have institutional access.
 2. Choose a Zotero collection. ZFiler remembers the selection for the next run.
 3. Click **Probar uno** and allow access to HTTPS publisher tabs when prompted. Check that the PDF appears on the existing reference.
-4. Click **Completar PDF** for the rest of the collection. ZFiler reports blocked or unrecognized downloads and continues with the remaining references.
+4. Click **Completar PDF** for the rest of the collection.
+
+If ZFiler pauses, use the notification or the **!** badge to return to the article tab. Finish signing in or complete the publisher's verification in Zen. ZFiler resumes when it can identify the article and its PDF. Use **Continuar** to check again.
+
+If you download the PDF yourself in the Firefox PDF viewer or a publisher viewer such as Wiley ePDF, save it in the system Downloads folder. ZFiler looks for a recent download it can match to the article. If a viewer download has no usable source, ZFiler may show its filename for you to confirm. Reusing downloads requires the Zotero plugin version 0.2.3 or later.
+
+Choose **Omitir artículo** to move on, or **Excluir** to leave articles from the displayed domain pending in future batches. To restore a domain, remove it from **Excepciones de editoriales**.
 
 ZFiler skips references that already have a local PDF and attaches files to existing references. If several references in the selected collection share a DOI and none has a local PDF, the oldest reference receives the attachment.
 
 ## Compatibility
 
-ZFiler looks for PDF metadata, links and embedded viewers on article pages, with a fallback for IEEE Xplore. Some publishers require a separate sign-in step or a custom download flow. Those articles remain pending. If your institutional session expires, sign in again in the same container and rerun the batch.
+ZFiler looks for PDF metadata, links and embedded viewers on article pages, with a fallback for IEEE Xplore. If your institutional session expires, sign in again in the same browser container before resuming.
 
 Other Firefox-based desktop browsers may work if they support the WebExtension APIs, browser containers and extension installation rules that ZFiler uses.
 

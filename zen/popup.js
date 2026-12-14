@@ -9,20 +9,50 @@ const stop = document.querySelector("#stop");
 const forget = document.querySelector("#forget");
 const collection = document.querySelector("#collection");
 const reload = document.querySelector("#reload");
-const activeTab = browser.tabs.query({ currentWindow: true, active: true }).then(([tab]) => tab);
+const assistance = document.querySelector("#assistance");
+const excludePublisher = document.querySelector("#exclude-publisher");
+const useDownload = document.querySelector("#use-download");
+const exceptions = document.querySelector("#exceptions");
+const exceptionList = document.querySelector("#exception-list");
 let lastStatus = "";
 let token;
 let errorMessage = "";
 let loading = false;
+let launching = false;
+let lastExceptions;
+
+function renderExceptions(hosts, busy) {
+    const key = JSON.stringify([hosts, busy]);
+    if (key === lastExceptions) return;
+    lastExceptions = key;
+    exceptions.hidden = !hosts.length;
+    exceptionList.replaceChildren(...hosts.map(host => {
+        const row = document.createElement("li");
+        const button = document.createElement("button");
+        button.textContent = "Quitar";
+        button.setAttribute("aria-label", "Quitar " + host + " de excepciones");
+        button.disabled = busy;
+        button.onclick = () => sendAction("remove-publisher-exception", { host });
+        row.append(host + " ", button);
+        return row;
+    }));
+}
 
 async function refresh() {
     const state = await browser.runtime.sendMessage({ type: "status" });
     pairing.hidden = Boolean(token);
     controls.hidden = !token;
     pair.disabled = state.pairingInProgress;
-    start.disabled = test.disabled = state.running || loading || !collection.value;
-    collection.disabled = reload.disabled = forget.disabled = state.running || loading;
+    const busy = state.running || state.waitingForAccess || launching || loading;
+    start.disabled = test.disabled = busy || !collection.value;
+    collection.disabled = reload.disabled = forget.disabled = busy;
     stop.hidden = !state.running;
+    assistance.hidden = !state.awaitingInteraction;
+    excludePublisher.hidden = !state.pausedPublisher;
+    excludePublisher.textContent = state.pausedPublisher ? "Excluir " + state.pausedPublisher : "";
+    useDownload.hidden = !state.viewerDownloadLabel;
+    useDownload.textContent = state.viewerDownloadLabel ? "Adjuntar " + state.viewerDownloadLabel : "";
+    renderExceptions(state.publisherExceptions, busy);
 
     const message = errorMessage || state.message;
     if (summary.textContent !== message) summary.textContent = message;
@@ -88,17 +118,18 @@ pair.onclick = async () => {
 
 async function launch(one) {
     errorMessage = "";
+    launching = true;
+    start.disabled = test.disabled = true;
+    summary.textContent = "Preparando el lote…";
     try {
-        const allowed = await browser.permissions.request({ origins: ["https://*/*"] });
-        if (!allowed) {
-            errorMessage = "Autoriza el acceso a páginas HTTPS para buscar el PDF en las editoriales.";
-        } else {
-            await browser.runtime.sendMessage({
-                type: "start", tab: await activeTab, token, test: one, collection: collection.value,
-            });
-        }
+        const [tab] = await browser.tabs.query({ currentWindow: true, active: true });
+        await browser.runtime.sendMessage({
+            type: "start", tab, token, test: one, collection: collection.value,
+        });
     } catch (error) {
         errorMessage = error.message;
+    } finally {
+        launching = false;
     }
     await refresh();
 }
@@ -109,6 +140,26 @@ stop.onclick = async () => {
     await browser.runtime.sendMessage({ type: "stop" });
     await refresh();
 };
+
+async function sendAction(type, params = {}) {
+    errorMessage = "";
+    try {
+        await browser.runtime.sendMessage({ type, ...params });
+    } catch (error) {
+        errorMessage = error.message;
+    }
+    await refresh();
+}
+
+for (const [id, type] of [
+    ["#resume", "assistance-continue"],
+    ["#show-article", "assistance-focus"],
+    ["#skip", "assistance-skip"],
+    ["#exclude-publisher", "assistance-exclude"],
+    ["#use-download", "assistance-use-download"],
+]) {
+    document.querySelector(id).onclick = () => sendAction(type);
+}
 forget.onclick = async () => {
     await browser.storage.local.remove(["token", "collectionId", "pendingPairingToken"]);
     collection.value = "";

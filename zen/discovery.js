@@ -15,6 +15,23 @@ function doiURL(doi) {
     return "https://doi.org/" + doi.split("/").map(encodeURIComponent).join("/");
 }
 
+function wileyPublication(value) {
+    const url = publicHTTPS(value);
+    if (!url) return;
+    const { hostname, pathname } = new URL(url);
+    if (hostname !== "onlinelibrary.wiley.com" && !hostname.endsWith(".onlinelibrary.wiley.com")) return;
+    let path;
+    try {
+        path = decodeURIComponent(pathname).toLowerCase();
+    } catch {
+        return;
+    }
+    const leading = /^\/doi\/(epdf|pdf|pdfdirect|abs|full)\/(10\.\d{4,9}\/.+?)\/?$/.exec(path);
+    const trailing = /^\/doi\/(10\.\d{4,9}\/.+?)\/(epdf|pdf|pdfdirect)\/?$/.exec(path);
+    const [, format, doi] = leading || (trailing && [null, trailing[2], trailing[1]]) || [];
+    if (doi) return { doi, format };
+}
+
 function ieeePDF(pageURL) {
     const page = new URL(pageURL);
     const ieee = /(^|\.)ieeexplore\.ieee\.org$|(^|\.)ieeexplore[.-]ieee[.-]org[.-]/i;
@@ -27,6 +44,9 @@ function ieeePDF(pageURL) {
 
 // This function runs inside the active publisher document. Keep it self-contained.
 function inspectPublisherPage(viewer) {
+    const challenge = document.querySelector("#challenge-form, #cf-challenge-running");
+    const login = [...document.querySelectorAll('input[type="password"]')]
+        .some(input => input.getClientRects().length && input.form && input.form.getClientRects().length);
     const values = (selector, attribute) => Array.from(
         document.querySelectorAll(selector), el => el.getAttribute(attribute),
     ).filter(Boolean);
@@ -49,7 +69,7 @@ function inspectPublisherPage(viewer) {
         return typed || label.some(value => exact.test(value)) ? [reference] : [];
     });
 
-    const frames = values('iframe[src*=".pdf" i], iframe[src*="/pdf" i], embed[type="application/pdf" i][src]', "src");
+    const frames = values('iframe[src*=".pdf" i], iframe[src*="/pdf" i], iframe[src*="/epdf" i], embed[type="application/pdf" i][src]', "src");
     frames.push(...values('object[type="application/pdf" i][data]', "data"));
     const resolve = value => {
         try {
@@ -62,5 +82,7 @@ function inspectPublisherPage(viewer) {
         candidates: [...metadata, ...frames, ...links].map(resolve).filter(Boolean),
         declaredDOIs,
         pdfDocument: document.contentType === "application/pdf",
+        interaction: challenge ? "Completa la verificación en la editorial." :
+            login && !metadata.length && !frames.length && !links.length ? "Inicia sesión con tu acceso institucional." : null,
     };
 }

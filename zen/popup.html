@@ -23,7 +23,21 @@
         <button id="test" type="button">Probar uno</button>
         <button id="stop" type="button" hidden>Detener</button>
     </div>
+    <div id="assistance" hidden>
+        <p class="hint">Resuelve la verificación o el acceso en la pestaña del artículo. Cuando puedas ver el artículo o su PDF, vuelve a ZFiler y pulsa Continuar.</p>
+        <div class="row">
+            <button id="resume" type="button" class="primary">Continuar</button>
+            <button id="show-article" type="button">Ir al artículo</button>
+            <button id="skip" type="button">Omitir artículo</button>
+            <button id="exclude-publisher" type="button" hidden></button>
+            <button id="use-download" type="button" hidden></button>
+        </div>
+    </div>
     <button id="forget" type="button" class="link">Cambiar vínculo con Zotero</button>
+    <details id="exceptions" hidden>
+        <summary>Excepciones de editoriales</summary>
+        <ul id="exception-list"></ul>
+    </details>
 </div>
 <p id="status" role="status" aria-live="polite"></p>
 <ul id="failures" aria-label="Artículos pendientes" hidden></ul>

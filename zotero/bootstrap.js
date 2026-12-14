@@ -112,16 +112,26 @@ async function pendingPDFs(folder) {
     return { collection: folder.name, complete, pending };
 }
 
-async function checkDownloadedPDF(file) {
+async function checkDownloadedPDF(file, manual) {
     if (typeof file !== "string" || file.length > 4096 || !PathUtils.isAbsolute(file)
-        || PathUtils.normalize(file) !== file || PathUtils.filename(PathUtils.parent(file)) !== STAGING
-        || !FILE_PATTERN.test(PathUtils.filename(file))) {
+        || PathUtils.normalize(file) !== file) {
+        throw new Error("La ruta de la descarga no es válida.");
+    }
+
+    const parent = PathUtils.parent(file);
+    if (manual) {
+        const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+        const downloads = PathUtils.normalize(await Downloads.getSystemDownloadsDirectory());
+        if (parent !== downloads || !/\.pdf$/i.test(PathUtils.filename(file))) return false;
+    } else if (PathUtils.filename(parent) !== STAGING || !FILE_PATTERN.test(PathUtils.filename(file))) {
         throw new Error("La descarga no está en la carpeta temporal del complemento.");
     }
-    const parent = PathUtils.parent(file);
-    const info = await IOUtils.stat(file);
+
+    const info = manual ? await IOUtils.stat(file).catch(() => null) : await IOUtils.stat(file);
+    if (!info) return false;
     const directory = await IOUtils.stat(parent);
     if (info.type !== "regular" || directory.type !== "directory") throw new Error("La descarga temporal no es un archivo válido.");
+    if (manual && (Date.now() - info.lastModified > 86400000 || !Number.isFinite(info.lastModified))) return false;
     if (Zotero.File.pathToFile(file).isSymlink() || Zotero.File.pathToFile(parent).isSymlink()) {
         throw new Error("La descarga temporal es un enlace a otro archivo.");
     }
@@ -131,7 +141,7 @@ async function checkDownloadedPDF(file) {
     return true;
 }
 
-async function attachPDF(folder, { doi, url, key, file }) {
+async function attachPDF(folder, { doi, url, key, file }, manual) {
     if (!/^[A-Z0-9]{8}$/.test(key || "") || (doi ? !DOI_PATTERN.test(doi) : !url)) {
         throw new Error("DOI o clave de Zotero no válidos.");
     }
@@ -144,7 +154,7 @@ async function attachPDF(folder, { doi, url, key, file }) {
     }
 
     if (await hasPDF(item)) return { state: "existing" };
-    if (!await checkDownloadedPDF(file)) return { state: "not-pdf" };
+    if (!await checkDownloadedPDF(file, manual)) return { state: "not-pdf" };
 
     const attachment = await Zotero.Attachments.importFromFile({
         file,
@@ -207,7 +217,7 @@ class PDFEndpoint {
         }
 
         try {
-            if (data?.action === "ping") return response(200, { version: 2 });
+            if (data?.action === "ping") return response(200, { version: 2, manualDownloads: true });
             if (data?.action === "collections") {
                 return response(200, {
                     collections: collections().map(({ folder, label }) => ({ id: collectionID(folder), label })),
@@ -215,12 +225,13 @@ class PDFEndpoint {
             }
             const folder = selectCollection(data?.collection);
             if (data?.action === "queue") return response(200, await pendingPDFs(folder));
-            if (data?.action !== "attach") return response(400, { error: "Operación desconocida." });
+            const manual = data?.action === "attach-manual";
+            if (data?.action !== "attach" && !manual) return response(400, { error: "Operación desconocida." });
             if (writing) return response(409, { error: "Zotero está guardando otro PDF. Vuelve a ejecutar el lote." });
 
             writing = true;
             try {
-                return response(200, await attachPDF(folder, data));
+                return response(200, await attachPDF(folder, data, manual));
             } finally {
                 writing = false;
             }

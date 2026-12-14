@@ -1,10 +1,20 @@
 const ENDPOINT = "http://127.0.0.1:23119/completar-pdf/v1";
+const PUBLISHER_ACCESS = { origins: ["https://*/*"] };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let status = { running: false, message: "", failures: [] };
 let stopRequested = false;
 let pairingInProgress = false;
+let pendingRun;
+let assistance;
+let assistanceCount = 0;
+const excludedPublishers = new Set();
+const exceptionsReady = browser.storage.local.get("publisherExceptions").then(({ publisherExceptions = [] }) => {
+    for (const host of publisherExceptions) excludedPublishers.add(host);
+});
 
 class ArticleError extends Error {}
+class InteractionRequired extends ArticleError {}
+class ExcludedPublisher extends ArticleError {}
 
 async function request(path, headers, body, timeout) {
     let response;
@@ -45,7 +55,7 @@ function api(token, action, params = {}) {
 }
 
 async function pair() {
-    if (pairingInProgress || status.running) return;
+    if (pairingInProgress || status.running || pendingRun) return;
     pairingInProgress = true;
     update("Confirma el vínculo en Zotero.", false);
     try {
@@ -84,7 +94,7 @@ async function getCollections(token) {
 
 function update(message, running, failures = []) {
     status = { message, running, failures: [...failures] };
-    browser.browserAction.setBadgeText({ text: running ? "…" : "" }).catch(() => {});
+    browser.browserAction.setBadgeText({ text: assistance || pendingRun ? "!" : running ? "…" : "" }).catch(() => {});
 }
 
 async function inspectTab(tab, viewer) {
@@ -99,13 +109,15 @@ async function inspectTab(tab, viewer) {
     }
 }
 
-async function findCandidates(tabId, paper, viewer = false) {
+async function findCandidates(tabId, paper, viewer = false, knownPDFs) {
     const deadline = Date.now() + (viewer ? 12000 : 30000);
     let currentURL;
     let since;
     while (!stopRequested && Date.now() < deadline) {
         const tab = await browser.tabs.get(tabId);
         const url = publicHTTPS(tab.url);
+        const host = url && new URL(url).hostname;
+        if (excludedPublishers.has(host)) throw new ExcludedPublisher("Editorial omitida: " + host);
         if (tab.status !== "complete" || !url || new URL(url).hostname === "doi.org") {
             currentURL = undefined;
             await sleep(400);
@@ -121,8 +133,15 @@ async function findCandidates(tabId, paper, viewer = false) {
         }
 
         const page = await inspectTab(tab, viewer);
-        if (paper.doi && page?.declaredDOIs.length && !page.declaredDOIs.includes(paper.doi)) {
+        if (page?.interaction) throw new InteractionRequired(page.interaction);
+        const wiley = wileyPublication(url);
+        const declared = page?.declaredDOIs || [];
+        if (paper.doi && ((declared.length && !declared.includes(paper.doi)) || (wiley && wiley.doi !== paper.doi))) {
             throw new ArticleError("El DOI de la página no coincide con la referencia de Zotero.");
+        }
+        if (knownPDFs && !declared.includes(paper.doi) && wiley?.doi !== paper.doi &&
+            url !== publicHTTPS(paper.url) && !knownPDFs.has(url)) {
+            throw new InteractionRequired("Comprueba que la pestaña muestre el artículo correcto y pulsa Continuar.");
         }
 
         const candidates = new Set((page?.candidates || []).map(candidate => publicHTTPS(candidate)).filter(Boolean));
@@ -134,6 +153,7 @@ async function findCandidates(tabId, paper, viewer = false) {
         await sleep(400);
     }
     if (stopRequested) throw new Error("Lote detenido.");
+    if (currentURL === undefined) throw new InteractionRequired("La página tardó demasiado en cargar.");
     throw new ArticleError("No se encontró un enlace al PDF. Comprueba el acceso desde la página del artículo.");
 }
 
@@ -194,22 +214,123 @@ async function downloadAndAttach(tab, token, paper, collection, candidate, refer
         if (id !== undefined) {
             const [download] = await browser.downloads.search({ id }).catch(() => []);
             if (download?.state === "complete" && canRemove) {
-                await browser.downloads.removeFile(id).catch(() => {});
+                await browser.downloads.removeFile(id).then(() => browser.downloads.erase({ id })).catch(() => {});
             } else if (download?.state === "in_progress") {
-                await browser.downloads.cancel(id).catch(() => {});
+                await browser.downloads.cancel(id).then(() => browser.downloads.erase({ id })).catch(() => {});
+            } else if (download?.state === "interrupted") {
+                await browser.downloads.erase({ id }).catch(() => {});
             }
         }
     }
 }
 
-async function processPaper(tabId, token, paper, collection, source) {
+async function articleEvidence(tab, paper, knownPDFs) {
+    const url = publicHTTPS(tab.url);
+    if (!url || tab.status !== "complete" || excludedPublishers.has(new URL(url).hostname)) return;
+    const page = await inspectTab(tab, false);
+    const knownDOIs = page?.declaredDOIs || [];
+    const wiley = wileyPublication(url);
+    if (paper.doi && ((knownDOIs.length && !knownDOIs.includes(paper.doi)) || (wiley && wiley.doi !== paper.doi))) return;
+    const wileyViewer = Boolean(paper.doi && wiley?.doi === paper.doi &&
+        ["epdf", "pdf", "pdfdirect"].includes(wiley.format) && !page?.interaction);
+    const articleMatches = knownDOIs.includes(paper.doi) || (paper.doi && wiley?.doi === paper.doi) || publicHTTPS(paper.url) === url;
+    const candidates = new Set();
+    if (articleMatches && !page?.interaction) {
+        for (const candidate of page?.candidates || []) {
+            const pdfURL = publicHTTPS(candidate);
+            if (pdfURL) candidates.add(pdfURL);
+        }
+        const ieee = ieeePDF(url);
+        if (ieee) candidates.add(ieee);
+        if (page?.pdfDocument || (!page && (new URL(url).pathname.toLowerCase().endsWith(".pdf") ||
+            (wileyViewer && wiley.format !== "epdf")))) {
+            candidates.add(url);
+        }
+    }
+    if (!page?.interaction && knownPDFs.has(url)) candidates.add(url);
+    for (const candidate of candidates) knownPDFs.add(candidate);
+    return { url, page, candidates, wileyViewer };
+}
+
+async function recentManualDownloads(tab, since) {
+    const downloads = await browser.downloads.search({
+        startedAfter: new Date(since).toISOString(),
+        orderBy: ["-startTime"],
+        limit: 50,
+    });
+    return downloads.filter(download =>
+        Boolean(download.incognito) === Boolean(tab.incognito) &&
+        (!download.cookieStoreId || download.cookieStoreId === tab.cookieStoreId) &&
+        !download.byExtensionId && (!download.danger || download.danger === "safe") &&
+        /\.pdf$/i.test(download.filename || "") &&
+        (!download.mime || !download.mime.toLowerCase().startsWith("text/")) &&
+        (download.state === "in_progress" || (download.state === "complete" && download.exists)));
+}
+
+function findManualDownload(downloads, paper, { url, page, candidates, wileyViewer }) {
+    const matches = downloads.filter(download => {
+        const source = publicHTTPS(download.url);
+        const referrer = publicHTTPS(download.referrer);
+        const viewerMatch = url === source && page?.pdfDocument && referrer && referrer === publicHTTPS(paper.url);
+        const viewerBlob = download.url?.startsWith("blob:") && url === referrer && candidates.has(referrer);
+        const wiley = wileyPublication(source);
+        const wileyMatch = wileyViewer && wiley?.doi === paper.doi && ["pdf", "pdfdirect"].includes(wiley.format);
+        const wileyBlob = wileyViewer && referrer === url && download.url?.startsWith("blob:" + new URL(url).origin + "/");
+        return candidates.has(source) || viewerMatch || viewerBlob || wileyMatch || wileyBlob;
+    });
+    if (new Set(matches.map(download => publicHTTPS(download.url) || download.url)).size === 1) return matches[0];
+}
+
+function viewerDownload(downloads, { url, page, candidates, wileyViewer }) {
+    if (!page?.pdfDocument && !wileyViewer && !candidates.has(url)) return;
+    const origin = new URL(url).origin;
+    const matches = downloads.filter(download => download.state === "complete" &&
+        (download.url?.startsWith("blob:resource://pdf.js/") ||
+            download.url?.startsWith("blob:" + origin + "/")));
+    if (matches.length === 1) return matches[0];
+}
+
+async function attachManualDownload(tabId, token, paper, collection, since, knownPDFs, confirmedId) {
+    const tab = await browser.tabs.get(tabId);
+    const evidence = await articleEvidence(tab, paper, knownPDFs);
+    if (!evidence || stopRequested) return;
+    if (!evidence.candidates.size && !evidence.page?.pdfDocument && !evidence.wileyViewer) return;
+    const downloads = await recentManualDownloads(tab, since);
+    let download = confirmedId === undefined ? findManualDownload(downloads, paper, evidence) : viewerDownload(downloads, evidence);
+    if (confirmedId !== undefined && download?.id !== confirmedId) {
+        throw new InteractionRequired("Ya no se puede comprobar la descarga seleccionada.");
+    }
+    if (!download || stopRequested) return;
+
+    const { manualDownloads } = await api(token, "ping");
+    if (!manualDownloads) throw new InteractionRequired("Actualiza ZFiler en Zotero para reutilizar la descarga de Zen.");
+    const deadline = Date.now() + 65000;
+    while (!stopRequested && download?.state === "in_progress" && Date.now() < deadline) {
+        await sleep(450);
+        [download] = await browser.downloads.search({ id: download.id });
+    }
+    if (stopRequested) return;
+    if (download?.state !== "complete" || !download.exists || (download.danger && download.danger !== "safe")) {
+        throw new InteractionRequired("La descarga manual aún no está lista. Espera a que termine y vuelve a pulsar Continuar.");
+    }
+
+    const result = await api(token, "attach-manual", {
+        collection, key: paper.key, doi: paper.doi, url: paper.url, file: download.filename,
+    });
+    if (result.state === "not-pdf") {
+        throw new InteractionRequired("Para reutilizar el PDF, vuelve a descargarlo directamente en la carpeta Descargas del sistema.");
+    }
+    return result.state;
+}
+
+async function processPaper(tabId, token, paper, collection, source, resume, knownPDFs) {
     let lastError;
     const visited = new Set();
-    const entries = new Set([source, publicHTTPS(paper.url)].filter(Boolean));
+    const entries = resume ? [source] : new Set([source, publicHTTPS(paper.url)].filter(Boolean));
     for (const entry of entries) {
         if (entry !== source) await browser.tabs.update(tabId, { url: entry });
         try {
-            const page = await findCandidates(tabId, paper);
+            const page = await findCandidates(tabId, paper, false, knownPDFs);
             const viewers = [];
             for (const candidate of page.candidates) {
                 if (visited.has(candidate)) continue;
@@ -240,16 +361,129 @@ async function processPaper(tabId, token, paper, collection, source) {
                         }
                     }
                 } catch (error) {
-                    if (!(error instanceof ArticleError)) throw error;
+                    if (!(error instanceof ArticleError) || error instanceof InteractionRequired || error instanceof ExcludedPublisher) throw error;
                     lastError = error;
                 }
             }
         } catch (error) {
-            if (!(error instanceof ArticleError)) throw error;
+            if (!(error instanceof ArticleError) || error instanceof InteractionRequired || error instanceof ExcludedPublisher) throw error;
             lastError = error;
         }
     }
     throw lastError || new ArticleError("La editorial no entregó un PDF para esta referencia.");
+}
+
+async function focusAssistance(request) {
+    const tab = await browser.tabs.get(request.tabId);
+    if (assistance !== request) return;
+    await browser.tabs.update(tab.id, { active: true });
+    await browser.windows.update(tab.windowId, { focused: true });
+}
+
+function finishAssistance(action) {
+    if (!assistance) return;
+    const request = assistance;
+    assistance = undefined;
+    clearTimeout(request.check);
+    // The user can resume before the notification API has finished creating the alert.
+    void request.notification.then(id => id && browser.notifications.clear(id)).catch(() => {});
+    request.resolve({ action, confirmedId: action === "use-download" ? request.unverified?.id : undefined });
+}
+
+async function watchArticle(request, paper, since, seen, knownPDFs) {
+    try {
+        const tab = await browser.tabs.get(request.tabId);
+        const evidence = await articleEvidence(tab, paper, knownPDFs);
+        if (assistance !== request) return;
+        if (evidence && (evidence.candidates.size || evidence.page?.pdfDocument || evidence.wileyViewer)) {
+            const downloads = await recentManualDownloads(tab, since);
+            if (assistance !== request) return;
+            const download = findManualDownload(downloads, paper, evidence);
+            request.unverified = download ? undefined : viewerDownload(downloads, evidence);
+            const pageKey = evidence.candidates.size &&
+                JSON.stringify([evidence.url, [...evidence.candidates].sort()]);
+            const ready = download ? download.state === "complete" && "download:" + download.id : !request.unverified && pageKey;
+            if (ready && !seen.has(ready)) {
+                seen.add(ready);
+                finishAssistance("automatic");
+                return;
+            }
+        }
+    } catch {
+        // A transient navigation or download-history error leaves manual controls available.
+    }
+    if (assistance === request) {
+        request.check = setTimeout(() => void watchArticle(request, paper, since, seen, knownPDFs), 2000);
+    }
+}
+
+function waitForAssistance(tab, message, failures, paper, since, seen, knownPDFs) {
+    return new Promise(resolve => {
+        const url = publicHTTPS(tab.url);
+        const host = url && new URL(url).hostname;
+        const request = { tabId: tab.id, host: host === "doi.org" ? null : host, resolve };
+        assistance = request;
+        update("Lote en espera · " + message, true, failures);
+        request.notificationId = "zfiler-wait-" + ++assistanceCount;
+        request.notification = browser.notifications.create(request.notificationId, {
+            type: "basic",
+            iconUrl: browser.runtime.getURL("icon.svg"),
+            title: "ZFiler · Lote en espera",
+            message: "Un artículo requiere tu intervención. Abre la pestaña para continuar.",
+        }).catch(() => null);
+        request.check = setTimeout(() => void watchArticle(request, paper, since, seen, knownPDFs), 2000);
+        void focusAssistance(request).catch(async () => {
+            // A window manager can refuse focus without closing the article.
+            if (!await browser.tabs.get(tab.id).catch(() => null) && assistance === request) {
+                finishAssistance("closed");
+            }
+        });
+    });
+}
+
+async function processWithAssistance(tabId, token, paper, collection, url, progress, failures) {
+    let resume = false;
+    let requireIdentity = false;
+    let confirmedId;
+    let manualSince;
+    const seen = new Set();
+    const knownPDFs = new Set();
+    while (!stopRequested) {
+        try {
+            if (resume) {
+                const manual = await attachManualDownload(tabId, token, paper, collection, manualSince, knownPDFs, confirmedId);
+                confirmedId = undefined;
+                if (manual) return { state: manual };
+                if (stopRequested) return { preserve: true };
+                update(`${progress} · Buscando PDF…`, true, failures);
+            }
+            const state = await processPaper(tabId, token, paper, collection, url, resume, requireIdentity ? knownPDFs : undefined);
+            return { state };
+        } catch (error) {
+            if (stopRequested) return { preserve: resume };
+            const tab = await browser.tabs.get(tabId).catch(() => null);
+            if (stopRequested) return { preserve: resume };
+            if (!tab) return { preserve: true, error: "Se cerró la pestaña del artículo." };
+            if (!(error instanceof ArticleError)) throw error;
+            if (error instanceof ExcludedPublisher) return { error: error.message };
+            manualSince ??= Date.now();
+            const evidence = await articleEvidence(tab, paper, knownPDFs).catch(() => null);
+            if (evidence?.candidates.size) seen.add(JSON.stringify([evidence.url, [...evidence.candidates].sort()]));
+            if (stopRequested) return { preserve: resume };
+            const decision = await waitForAssistance(tab,
+                `${progress} · ${error.message}`, failures, paper, manualSince, seen, knownPDFs);
+            const { action } = decision;
+            if (action === "closed") return { preserve: true, error: "Se cerró la pestaña del artículo." };
+            if (action === "skip") return { preserve: true, error: "Artículo omitido. " + error.message };
+            if (action === "exclude") return { preserve: true, error: "Editorial marcada como excepción." };
+            if (action === "stop" || stopRequested) return { preserve: true };
+            resume = true;
+            requireIdentity = action === "automatic";
+            confirmedId = decision.confirmedId;
+            update(`${progress} · Comprobando las descargas de este artículo…`, true, failures);
+        }
+    }
+    return { preserve: resume };
 }
 
 async function run(token, origin, test, collection) {
@@ -257,22 +491,29 @@ async function run(token, origin, test, collection) {
     let failed = [];
     let already = 0;
     try {
+        await exceptionsReady;
         const { complete, pending, collection: name } = await api(token, "queue", { collection });
         if (stopRequested) throw new Error("Lote detenido.");
         if (!pending.length) return update(`${name} no tiene PDF pendientes entre las referencias con enlace. ${complete} ya guardados.`, false);
         const queue = test ? pending.slice(0, 1) : pending;
         for (const [index, paper] of queue.entries()) {
             if (stopRequested) break;
-            update(`${index + 1} de ${queue.length} · ${paper.title}`, true, failed);
+            const progress = `${index + 1} de ${queue.length} · ${paper.title}`;
+            update(`${progress} · Buscando PDF…`, true, failed);
             let tab;
             let preserve = false;
             const url = paper.doi ? doiURL(paper.doi) : publicHTTPS(paper.url);
             try {
                 if (!url) throw new ArticleError("Esta referencia no tiene un enlace HTTPS válido.");
+                const host = new URL(url).hostname;
+                if (excludedPublishers.has(host)) throw new ExcludedPublisher("Editorial omitida: " + host);
                 const props = { url, active: false, windowId: origin.windowId };
                 if (origin.cookieStoreId) props.cookieStoreId = origin.cookieStoreId;
                 tab = await browser.tabs.create(props);
-                const state = await processPaper(tab.id, token, paper, collection, url);
+                const { state, error, preserve: keepTab } = await processWithAssistance(
+                    tab.id, token, paper, collection, url, progress, failed);
+                preserve = Boolean(keepTab);
+                if (error) failed.push({ title: paper.title, url, error });
                 if (state === "attached") added++;
                 if (state === "existing") already++;
             } catch (error) {
@@ -295,17 +536,104 @@ async function run(token, origin, test, collection) {
     }
 }
 
+function startRun({ token, tab, test, collection }) {
+    pendingRun = undefined;
+    stopRequested = false;
+    update("Consultando la colección en Zotero…", true);
+    void run(token, tab, test, collection);
+}
+
+async function prepareRun(message) {
+    if (status.running || pendingRun || pairingInProgress) return;
+    if (!Number.isInteger(message.tab?.windowId) || !message.collection || !message.token) {
+        update("Abre ZFiler desde una pestaña de Zen y selecciona una colección vinculada.", false);
+        return;
+    }
+
+    pendingRun = message;
+    try {
+        if (await browser.permissions.contains(PUBLISHER_ACCESS)) {
+            startRun(message);
+            return;
+        }
+
+        update("Pendiente de autorización. Abre la pestaña ZFiler para continuar.", false);
+        const tab = await browser.tabs.create({
+            url: browser.runtime.getURL("access.html"),
+            windowId: message.tab.windowId,
+        });
+        pendingRun.accessTabId = tab.id;
+    } catch (error) {
+        pendingRun = undefined;
+        update("No se pudo iniciar el lote. " + error.message, false);
+    }
+}
+
+async function finishAccess(message, sender) {
+    const request = pendingRun;
+    if (!request || request.accessTabId !== sender.tab?.id) return;
+
+    try {
+        if (message.allowed && await browser.permissions.contains(PUBLISHER_ACCESS)) {
+            if (pendingRun === request) startRun(request);
+        } else {
+            pendingRun = undefined;
+            update(message.error || "Acceso a las editoriales no autorizado. Puedes volver a iniciar el lote.", false);
+        }
+    } catch (error) {
+        if (pendingRun === request) {
+            pendingRun = undefined;
+            update("No se pudo comprobar el permiso. " + error.message, false);
+        }
+    }
+
+    await browser.tabs.remove(request.accessTabId).catch(() => {});
+}
+
+async function editPublisherException(exclude, host) {
+    await exceptionsReady;
+    const request = assistance;
+    if (exclude ? !request?.host : status.running || !excludedPublishers.has(host)) return;
+    const next = new Set(excludedPublishers);
+    if (exclude) next.add(request.host);
+    else next.delete(host);
+    await browser.storage.local.set({ publisherExceptions: [...next] });
+    excludedPublishers.clear();
+    for (const entry of next) excludedPublishers.add(entry);
+    if (exclude && assistance === request) finishAssistance("exclude");
+}
+
+browser.notifications.onClicked.addListener(id => {
+    if (assistance?.notificationId === id) void focusAssistance(assistance).catch(() => {});
+});
+
+browser.tabs.onRemoved.addListener(tabId => {
+    if (tabId === assistance?.tabId) finishAssistance("closed");
+    if (tabId !== pendingRun?.accessTabId) return;
+    pendingRun = undefined;
+    update("Se cerró la pestaña de autorización. El lote no se inició.", false);
+});
+
 browser.runtime.onMessage.addListener((message, sender) => {
     if (sender.id !== browser.runtime.id) return;
-    if (message.type === "status") return Promise.resolve({ ...status, pairingInProgress });
-    if (message.type === "stop") stopRequested = true;
+    if (message.type === "status") return exceptionsReady.then(() => ({
+        ...status, pairingInProgress, waitingForAccess: Boolean(pendingRun), awaitingInteraction: Boolean(assistance),
+        pausedPublisher: assistance?.host, publisherExceptions: [...excludedPublishers].sort(),
+        viewerDownloadLabel: assistance?.unverified?.filename.split(/[\\/]/).pop(),
+    }));
+    if (message.type === "stop") {
+        stopRequested = true;
+        finishAssistance("stop");
+    }
+    if (message.type === "assistance-focus" && assistance) return focusAssistance(assistance);
+    if (message.type === "assistance-continue") finishAssistance("continue");
+    if (message.type === "assistance-use-download" && assistance?.unverified) finishAssistance("use-download");
+    if (message.type === "assistance-skip") finishAssistance("skip");
+    if (message.type === "assistance-exclude") return editPublisherException(true);
+    if (message.type === "remove-publisher-exception") return editPublisherException(false, message.host);
     if (message.type === "pair") return pair();
     if (message.type === "collections") return getCollections(message.token);
-    if (message.type === "start" && !status.running && !pairingInProgress && Number.isInteger(message.tab?.windowId)
-        && message.collection) {
-        stopRequested = false;
-        update("Consultando la colección en Zotero…", true);
-        void run(message.token, message.tab, message.test, message.collection);
-    }
+    if (message.type === "start") return prepareRun(message);
+    if (message.type === "publisher-access-result") return finishAccess(message, sender);
     return Promise.resolve(status);
 });

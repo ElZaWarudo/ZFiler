@@ -21,6 +21,7 @@ button, select {
 }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .6; }
+#use-download, #exclude-publisher { max-width: 100%; overflow-wrap: anywhere; }
 button.primary { background: #3943ad; border-color: #3943ad; color: white; }
 button.link { padding-inline: 0; color: LinkText; text-decoration: underline; border: 0; background: transparent; }
 .hint { color: GrayText; font-size: 13px; }
