@@ -40,7 +40,7 @@ Pairing without a code requires **0.2.2 or newer in both apps**. Existing links 
 
 If ZFiler pauses, use the notification or the **!** badge to return to the article tab. Finish signing in or complete the publisher's verification in Zen. ZFiler resumes when it can identify the article and its PDF. Use **Continuar** to check again.
 
-If you download the PDF yourself in the Firefox PDF viewer or a publisher viewer such as Wiley ePDF, save it in the system Downloads folder. ZFiler looks for a recent download it can match to the article. If a viewer download has no usable source, ZFiler may show its filename for you to confirm. Reusing downloads requires the Zotero plugin version 0.2.3 or later.
+If a publisher's download button opens a viewer or a new tab, follow it from the article tab ZFiler opened. You can download the PDF yourself and save it in the system Downloads folder. ZFiler follows PDF links and redirects associated with the current article and checks for a matching download. If it finds a possible match without a verified link, it shows the filename for you to confirm. Reusing downloads requires the Zotero plugin version 0.2.3 or later.
 
 Choose **Omitir artículo** to move on, or **Excluir** to leave articles from the displayed domain pending in future batches. To restore a domain, remove it from **Excepciones de editoriales**.
 

@@ -7,6 +7,7 @@ let pairingInProgress = false;
 let pendingRun;
 let assistance;
 let assistanceCount = 0;
+let downloadTrail;
 const excludedPublishers = new Set();
 const exceptionsReady = browser.storage.local.get("publisherExceptions").then(({ publisherExceptions = [] }) => {
     for (const host of publisherExceptions) excludedPublishers.add(host);
@@ -97,10 +98,10 @@ function update(message, running, failures = []) {
     browser.browserAction.setBadgeText({ text: assistance || pendingRun ? "!" : running ? "…" : "" }).catch(() => {});
 }
 
-async function inspectTab(tab, viewer) {
+async function inspectTab(tab) {
     try {
         const [injection] = await browser.scripting.executeScript({
-            target: { tabId: tab.id }, func: inspectPublisherPage, args: [viewer],
+            target: { tabId: tab.id }, func: inspectPublisherPage,
         });
         return injection?.result;
     } catch {
@@ -132,7 +133,7 @@ async function findCandidates(tabId, paper, viewer = false, knownPDFs) {
             continue;
         }
 
-        const page = await inspectTab(tab, viewer);
+        const page = await inspectTab(tab);
         if (page?.interaction) throw new InteractionRequired(page.interaction);
         const wiley = wileyPublication(url);
         const declared = page?.declaredDOIs || [];
@@ -148,6 +149,11 @@ async function findCandidates(tabId, paper, viewer = false, knownPDFs) {
         const legacyIEEE = ieeePDF(url);
         if (legacyIEEE && !viewer) candidates.add(legacyIEEE);
         if (page?.pdfDocument || (!page && Date.now() - since >= 2000)) candidates.add(url);
+        if (downloadTrail?.tabs.has(tabId) && (declared.includes(paper.doi) ||
+            (paper.doi && wiley?.doi === paper.doi) || url === publicHTTPS(paper.url) ||
+            downloadTrail.links.has(url))) {
+            for (const candidate of candidates) downloadTrail.links.add(candidate);
+        }
         if (candidates.size) return { tab, url, candidates: [...candidates].slice(0, 5) };
         if (Date.now() - since >= 4500) break;
         await sleep(400);
@@ -227,7 +233,7 @@ async function downloadAndAttach(tab, token, paper, collection, candidate, refer
 async function articleEvidence(tab, paper, knownPDFs) {
     const url = publicHTTPS(tab.url);
     if (!url || tab.status !== "complete" || excludedPublishers.has(new URL(url).hostname)) return;
-    const page = await inspectTab(tab, false);
+    const page = await inspectTab(tab);
     const knownDOIs = page?.declaredDOIs || [];
     const wiley = wileyPublication(url);
     if (paper.doi && ((knownDOIs.length && !knownDOIs.includes(paper.doi)) || (wiley && wiley.doi !== paper.doi))) return;
@@ -235,7 +241,8 @@ async function articleEvidence(tab, paper, knownPDFs) {
         ["epdf", "pdf", "pdfdirect"].includes(wiley.format) && !page?.interaction);
     const articleMatches = knownDOIs.includes(paper.doi) || (paper.doi && wiley?.doi === paper.doi) || publicHTTPS(paper.url) === url;
     const candidates = new Set();
-    if (articleMatches && !page?.interaction) {
+    const linkedViewer = knownPDFs.has(url);
+    if ((articleMatches || linkedViewer) && !page?.interaction) {
         for (const candidate of page?.candidates || []) {
             const pdfURL = publicHTTPS(candidate);
             if (pdfURL) candidates.add(pdfURL);
@@ -247,9 +254,9 @@ async function articleEvidence(tab, paper, knownPDFs) {
             candidates.add(url);
         }
     }
-    if (!page?.interaction && knownPDFs.has(url)) candidates.add(url);
+    if (!page?.interaction && linkedViewer && !candidates.size) candidates.add(url);
     for (const candidate of candidates) knownPDFs.add(candidate);
-    return { url, page, candidates, wileyViewer };
+    return { url, page, candidates, wileyViewer, verifiedPage: articleMatches || linkedViewer };
 }
 
 async function recentManualDownloads(tab, since) {
@@ -270,23 +277,28 @@ async function recentManualDownloads(tab, since) {
 function findManualDownload(downloads, paper, { url, page, candidates, wileyViewer }) {
     const matches = downloads.filter(download => {
         const source = publicHTTPS(download.url);
+        if (source && excludedPublishers.has(new URL(source).hostname)) return false;
         const referrer = publicHTTPS(download.referrer);
         const viewerMatch = url === source && page?.pdfDocument && referrer && referrer === publicHTTPS(paper.url);
         const viewerBlob = download.url?.startsWith("blob:") && url === referrer && candidates.has(referrer);
         const wiley = wileyPublication(source);
         const wileyMatch = wileyViewer && wiley?.doi === paper.doi && ["pdf", "pdfdirect"].includes(wiley.format);
         const wileyBlob = wileyViewer && referrer === url && download.url?.startsWith("blob:" + new URL(url).origin + "/");
-        return candidates.has(source) || viewerMatch || viewerBlob || wileyMatch || wileyBlob;
+        const verifiedRedirect = downloadTrail?.links.has(source);
+        return candidates.has(source) || verifiedRedirect || viewerMatch || viewerBlob || wileyMatch || wileyBlob;
     });
     if (new Set(matches.map(download => publicHTTPS(download.url) || download.url)).size === 1) return matches[0];
 }
 
-function viewerDownload(downloads, { url, page, candidates, wileyViewer }) {
-    if (!page?.pdfDocument && !wileyViewer && !candidates.has(url)) return;
+function viewerDownload(downloads, { url, page, candidates, wileyViewer, verifiedPage }) {
+    const viewer = page?.pdfDocument || wileyViewer || candidates.has(url);
     const origin = new URL(url).origin;
-    const matches = downloads.filter(download => download.state === "complete" &&
-        (download.url?.startsWith("blob:resource://pdf.js/") ||
-            download.url?.startsWith("blob:" + origin + "/")));
+    const matches = downloads.filter(download => {
+        const source = publicHTTPS(download.url);
+        if (download.state !== "complete" || (source && excludedPublishers.has(new URL(source).hostname))) return false;
+        return downloadTrail?.observedPDFs.has(source) || (verifiedPage && url === publicHTTPS(download.referrer)) ||
+            (viewer && (download.url?.startsWith("blob:resource://pdf.js/") || download.url?.startsWith("blob:" + origin + "/")));
+    });
     if (matches.length === 1) return matches[0];
 }
 
@@ -294,7 +306,8 @@ async function attachManualDownload(tabId, token, paper, collection, since, know
     const tab = await browser.tabs.get(tabId);
     const evidence = await articleEvidence(tab, paper, knownPDFs);
     if (!evidence || stopRequested) return;
-    if (!evidence.candidates.size && !evidence.page?.pdfDocument && !evidence.wileyViewer) return;
+    if (!evidence.verifiedPage && !evidence.candidates.size && !evidence.page?.pdfDocument && !evidence.wileyViewer &&
+        !downloadTrail?.links.size && !downloadTrail?.observedPDFs.size) return;
     const downloads = await recentManualDownloads(tab, since);
     let download = confirmedId === undefined ? findManualDownload(downloads, paper, evidence) : viewerDownload(downloads, evidence);
     if (confirmedId !== undefined && download?.id !== confirmedId) {
@@ -345,11 +358,12 @@ async function processPaper(tabId, token, paper, collection, source, resume, kno
             }
 
             // Some download links lead to an HTML viewer that embeds the PDF.
-            for (const viewer of viewers.slice(0, 2)) {
+            for (let index = 0; index < Math.min(viewers.length, 3); index++) {
+                const viewer = viewers[index];
                 if (stopRequested) throw new Error("Lote detenido.");
-                await browser.tabs.update(tabId, { url: viewer });
                 try {
-                    const embedded = await findCandidates(tabId, paper, true);
+                    await browser.tabs.update(tabId, { url: viewer });
+                    const embedded = await findCandidates(tabId, paper, true, knownPDFs);
                     for (const url of embedded.candidates) {
                         if (visited.has(url)) continue;
                         visited.add(url);
@@ -358,6 +372,7 @@ async function processPaper(tabId, token, paper, collection, source, resume, kno
                         } catch (error) {
                             if (!(error instanceof ArticleError)) throw error;
                             lastError = error;
+                            if (error.viewer && url !== embedded.url) viewers.push(url);
                         }
                     }
                 } catch (error) {
@@ -380,40 +395,55 @@ async function focusAssistance(request) {
     await browser.windows.update(tab.windowId, { focused: true });
 }
 
-function finishAssistance(action) {
+function finishAssistance(action, tabId = assistance?.tabId) {
     if (!assistance) return;
     const request = assistance;
     assistance = undefined;
     clearTimeout(request.check);
     // The user can resume before the notification API has finished creating the alert.
     void request.notification.then(id => id && browser.notifications.clear(id)).catch(() => {});
-    request.resolve({ action, confirmedId: action === "use-download" ? request.unverified?.id : undefined });
+    request.resolve({ action, tabId, confirmedId: action === "use-download" ? request.unverified?.id : undefined });
 }
 
 async function watchArticle(request, paper, since, seen, knownPDFs) {
     try {
-        const tab = await browser.tabs.get(request.tabId);
-        const evidence = await articleEvidence(tab, paper, knownPDFs);
-        if (assistance !== request) return;
-        if (evidence && (evidence.candidates.size || evidence.page?.pdfDocument || evidence.wileyViewer)) {
-            const downloads = await recentManualDownloads(tab, since);
+        const trail = downloadTrail;
+        const downloads = await recentManualDownloads(trail, since);
+        let nextPage;
+        let unverified;
+        for (const id of [...trail.tabs].reverse()) {
+            const tab = await browser.tabs.get(id).catch(() => null);
+            if (!tab || tab.cookieStoreId !== trail.cookieStoreId || Boolean(tab.incognito) !== Boolean(trail.incognito)) continue;
+            const evidence = await articleEvidence(tab, paper, knownPDFs);
             if (assistance !== request) return;
+            if (!evidence) continue;
             const download = findManualDownload(downloads, paper, evidence);
-            request.unverified = download ? undefined : viewerDownload(downloads, evidence);
-            const pageKey = evidence.candidates.size &&
-                JSON.stringify([evidence.url, [...evidence.candidates].sort()]);
-            const ready = download ? download.state === "complete" && "download:" + download.id : !request.unverified && pageKey;
-            if (ready && !seen.has(ready)) {
-                seen.add(ready);
-                finishAssistance("automatic");
+            const key = download?.state === "complete" && "download:" + download.id;
+            if (key && !seen.has(key)) {
+                seen.add(key);
+                finishAssistance("automatic", id);
                 return;
             }
+            if (download) continue;
+            const file = viewerDownload(downloads, evidence);
+            if (file) unverified = { file, id };
+            const pageKey = evidence.candidates.size &&
+                JSON.stringify([evidence.url, [...evidence.candidates].sort()]);
+            if (!nextPage && pageKey && !seen.has(pageKey)) nextPage = { id, pageKey };
+        }
+        if (assistance !== request) return;
+        request.unverified = unverified?.file;
+        request.unverifiedTabId = unverified?.id;
+        if (!unverified && nextPage) {
+            seen.add(nextPage.pageKey);
+            finishAssistance("automatic", nextPage.id);
+            return;
         }
     } catch {
         // A transient navigation or download-history error leaves manual controls available.
     }
     if (assistance === request) {
-        request.check = setTimeout(() => void watchArticle(request, paper, since, seen, knownPDFs), 2000);
+        request.check = setTimeout(() => void request.refresh(), 2000);
     }
 }
 
@@ -431,7 +461,12 @@ function waitForAssistance(tab, message, failures, paper, since, seen, knownPDFs
             title: "ZFiler · Lote en espera",
             message: "Un artículo requiere tu intervención. Abre la pestaña para continuar.",
         }).catch(() => null);
-        request.check = setTimeout(() => void watchArticle(request, paper, since, seen, knownPDFs), 2000);
+        request.refresh = () => {
+            clearTimeout(request.check);
+            return request.scan ??= watchArticle(request, paper, since, seen, knownPDFs)
+                .finally(() => { request.scan = undefined; });
+        };
+        request.check = setTimeout(() => void request.refresh(), 2000);
         void focusAssistance(request).catch(async () => {
             // A window manager can refuse focus without closing the article.
             if (!await browser.tabs.get(tab.id).catch(() => null) && assistance === request) {
@@ -445,9 +480,9 @@ async function processWithAssistance(tabId, token, paper, collection, url, progr
     let resume = false;
     let requireIdentity = false;
     let confirmedId;
-    let manualSince;
+    const manualSince = Date.now();
     const seen = new Set();
-    const knownPDFs = new Set();
+    const knownPDFs = downloadTrail.links;
     while (!stopRequested) {
         try {
             if (resume) {
@@ -466,7 +501,6 @@ async function processWithAssistance(tabId, token, paper, collection, url, progr
             if (!tab) return { preserve: true, error: "Se cerró la pestaña del artículo." };
             if (!(error instanceof ArticleError)) throw error;
             if (error instanceof ExcludedPublisher) return { error: error.message };
-            manualSince ??= Date.now();
             const evidence = await articleEvidence(tab, paper, knownPDFs).catch(() => null);
             if (evidence?.candidates.size) seen.add(JSON.stringify([evidence.url, [...evidence.candidates].sort()]));
             if (stopRequested) return { preserve: resume };
@@ -478,7 +512,8 @@ async function processWithAssistance(tabId, token, paper, collection, url, progr
             if (action === "exclude") return { preserve: true, error: "Editorial marcada como excepción." };
             if (action === "stop" || stopRequested) return { preserve: true };
             resume = true;
-            requireIdentity = action === "automatic";
+            tabId = decision.tabId;
+            requireIdentity = true;
             confirmedId = decision.confirmedId;
             update(`${progress} · Comprobando las descargas de este artículo…`, true, failures);
         }
@@ -510,6 +545,10 @@ async function run(token, origin, test, collection) {
                 const props = { url, active: false, windowId: origin.windowId };
                 if (origin.cookieStoreId) props.cookieStoreId = origin.cookieStoreId;
                 tab = await browser.tabs.create(props);
+                downloadTrail = {
+                    tabs: new Set([tab.id]), links: new Set(), observedPDFs: new Set(),
+                    cookieStoreId: tab.cookieStoreId, incognito: tab.incognito,
+                };
                 const { state, error, preserve: keepTab } = await processWithAssistance(
                     tab.id, token, paper, collection, url, progress, failed);
                 preserve = Boolean(keepTab);
@@ -525,6 +564,7 @@ async function run(token, origin, test, collection) {
                 }
                 if (!(error instanceof ArticleError)) throw error;
             } finally {
+                downloadTrail = undefined;
                 if (tab && !preserve) await browser.tabs.remove(tab.id).catch(() => {});
             }
         }
@@ -607,8 +647,32 @@ browser.notifications.onClicked.addListener(id => {
     if (assistance?.notificationId === id) void focusAssistance(assistance).catch(() => {});
 });
 
+browser.webNavigation.onCreatedNavigationTarget.addListener(({ sourceTabId, tabId }) => {
+    if (downloadTrail?.tabs.has(sourceTabId) && downloadTrail.tabs.size < 8) downloadTrail.tabs.add(tabId);
+});
+
+const publisherRequests = { urls: ["https://*/*"] };
+browser.webRequest.onBeforeRedirect.addListener(({ tabId, url, redirectUrl }) => {
+    if (!downloadTrail?.tabs.has(tabId) || !downloadTrail.links.has(publicHTTPS(url))) return;
+    const target = publicHTTPS(redirectUrl);
+    if (target && downloadTrail.links.size < 64) downloadTrail.links.add(target);
+}, publisherRequests);
+
+browser.webRequest.onHeadersReceived.addListener(({ tabId, url, statusCode, responseHeaders }) => {
+    if (!downloadTrail?.tabs.has(tabId) || statusCode < 200 || statusCode >= 300 || downloadTrail.observedPDFs.size >= 64) return;
+    const target = publicHTTPS(url);
+    const pdf = responseHeaders?.some(({ name, value }) =>
+        name.toLowerCase() === "content-type" && /^application\/pdf\s*(?:;|$)/i.test(value || ""));
+    if (target && pdf) downloadTrail.observedPDFs.add(target);
+}, publisherRequests, ["responseHeaders"]);
+
 browser.tabs.onRemoved.addListener(tabId => {
-    if (tabId === assistance?.tabId) finishAssistance("closed");
+    downloadTrail?.tabs.delete(tabId);
+    if (tabId === assistance?.tabId) {
+        const [fallback] = downloadTrail?.tabs || [];
+        if (fallback !== undefined) assistance.tabId = fallback;
+        else finishAssistance("closed");
+    }
     if (tabId !== pendingRun?.accessTabId) return;
     pendingRun = undefined;
     update("Se cerró la pestaña de autorización. El lote no se inició.", false);
@@ -626,8 +690,16 @@ browser.runtime.onMessage.addListener((message, sender) => {
         finishAssistance("stop");
     }
     if (message.type === "assistance-focus" && assistance) return focusAssistance(assistance);
-    if (message.type === "assistance-continue") finishAssistance("continue");
-    if (message.type === "assistance-use-download" && assistance?.unverified) finishAssistance("use-download");
+    if (message.type === "assistance-continue" && assistance) {
+        const request = assistance;
+        return request.refresh().then(() => {
+            if (assistance === request && !request.unverified) finishAssistance("continue");
+            return status;
+        });
+    }
+    if (message.type === "assistance-use-download" && assistance?.unverified) {
+        finishAssistance("use-download", assistance.unverifiedTabId);
+    }
     if (message.type === "assistance-skip") finishAssistance("skip");
     if (message.type === "assistance-exclude") return editPublisherException(true);
     if (message.type === "remove-publisher-exception") return editPublisherException(false, message.host);
